@@ -17,8 +17,8 @@ test-unit:
 	PYTHONPATH=$(PYTHONPATH) $(VENV_PYTHON) -m pytest tests/unit
 
 test-integration:
-	docker compose up -d postgres
-	RUN_INTEGRATION_TESTS=true DATABASE_URL=postgresql+psycopg2://etl:etl@localhost:5433/market_data PYTHONPATH=$(PYTHONPATH) $(VENV_PYTHON) -m pytest tests/integration
+	docker compose up -d --wait postgres-test
+	RUN_INTEGRATION_TESTS=true DATABASE_URL=postgresql+psycopg2://etl:etl@localhost:5434/market_data_test PYTHONPATH=$(PYTHONPATH) $(VENV_PYTHON) -m pytest tests/integration
 
 postgres-up:
 	docker compose up -d postgres

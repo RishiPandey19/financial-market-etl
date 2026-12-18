@@ -6,3 +6,5 @@ python-dotenv>=1.0,<2
 pandera>=0.20,<1
 pytest>=8.0,<9
 pytest-mock>=3.14,<4
+# Compatible with the tzdata version pinned by Airflow 2.10.5.
+exchange-calendars==4.10

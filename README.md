@@ -51,7 +51,9 @@ make airflow-up     # start Airflow and PostgreSQL
 8. Runs from Airflow at 5:00 PM `America/Los_Angeles` on weekdays.
 9. Logs extraction, validation, loading, retries, and failures to `logs/market_etl.log`.
 
-The weekday Airflow schedule matches normal trading-day cadence. On exchange holidays, the job may still run, but the upsert keeps historical data stable and prevents duplicate market observations.
+Airflow triggers at 5 PM Pacific on weekdays. The live pipeline checks the current New York market date against the XNYS calendar and skips closed sessions before making API calls. On an open session it requires the latest date in each ticker's payload to match the expected date before writing curated prices. A stale payload remains available in the raw archive and fails that ticker. Manual live runs use the same current-date check. [Exchange calendar documentation](https://github.com/gerrymanoim/exchange_calendars#quick-start)
+
+Before upserting, the live loader merges incoming rows with PostgreSQL history. It reads up to 29 earlier observations to seed the 30-session average, retains stored dates inside the incoming span, and recalculates up to 29 later observations when an older value changes. Incoming rows win on matching dates. Older context is read-only, and the figures use available observations when history is sparse.
 
 ## Architecture
 
@@ -245,7 +247,11 @@ Run everything:
 make test
 ```
 
-Integration tests are skipped unless `RUN_INTEGRATION_TESTS=true`. GitHub Actions runs the unit test suite on pushes and pull requests.
+Integration tests are skipped unless `RUN_INTEGRATION_TESTS=true`.
+
+GitHub Actions runs unit and integration tests on pushes and pull requests with a disposable PostgreSQL 16 service. Locally, `make test-integration` starts the separate `postgres-test` service on port 5434 and waits for readiness. The suite checks updates, stable row counts, and recalculation after a correction. Stop the local test service with `docker compose stop postgres-test`. [GitHub PostgreSQL service documentation](https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers)
+
+The [interview walkthrough](docs/code-walkthrough.md) explains these decisions. The [market ETL verification skill](.agents/skills/market-etl-verification/SKILL.md) records the maintenance checks for future changes.
 
 ## Configuration
 

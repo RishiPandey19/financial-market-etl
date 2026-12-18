@@ -21,9 +21,13 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     func,
+    select,
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
+
+from market_etl.transform import add_price_metrics
+from market_etl.validate import validate_market_prices
 
 
 metadata = MetaData()
@@ -100,6 +104,46 @@ def insert_raw_response(
 
 
 def upsert_market_prices(engine: Engine, frame: pd.DataFrame) -> int:
+    with engine.begin() as connection:
+        return _upsert_market_prices(connection, frame)
+
+
+def load_market_prices(engine: Engine, incoming: pd.DataFrame) -> int:
+    if incoming.empty:
+        return 0
+    with engine.begin() as connection:
+        affected = 0
+        for ticker, batch in incoming.groupby("ticker"):
+            start = batch["trading_date"].min().date()
+            end = batch["trading_date"].max().date()
+            prices = select(*(market_prices.c[name] for name in incoming.columns)).where(
+                market_prices.c.ticker == ticker
+            )
+            day = market_prices.c.trading_date
+            # Earlier rows seed the 30-session window. Later rows may depend on corrections.
+            queries = (
+                prices.where(day < start).order_by(day.desc()).limit(29),
+                prices.where(day.between(start, end)),
+                prices.where(day > end).order_by(day).limit(29),
+            )
+            stored = [
+                dict(row) for query in queries for row in connection.execute(query).mappings()
+            ]
+            if stored:
+                history = pd.DataFrame(stored)
+                history["trading_date"] = pd.to_datetime(history["trading_date"])
+                history["adjusted_close"] = history["adjusted_close"].fillna(history["close"]).astype(float)
+                combined = pd.concat([history, batch], ignore_index=True)
+                combined = combined.drop_duplicates(["ticker", "trading_date"], keep="last")
+            else:
+                combined = batch
+            recalculated = add_price_metrics(combined)
+            writable = recalculated.loc[recalculated["trading_date"] >= pd.Timestamp(start)]
+            affected += _upsert_market_prices(connection, validate_market_prices(writable))
+        return affected
+
+
+def _upsert_market_prices(connection: Connection, frame: pd.DataFrame) -> int:
     if frame.empty:
         return 0
 
@@ -117,8 +161,7 @@ def upsert_market_prices(engine: Engine, frame: pd.DataFrame) -> int:
         set_=updatable_columns,
     )
 
-    with engine.begin() as connection:
-        result = connection.execute(statement)
+    result = connection.execute(statement)
     return int(result.rowcount or 0)
 
 

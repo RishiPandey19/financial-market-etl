@@ -5,8 +5,22 @@ on:
   pull_request:
 
 jobs:
-  unit-tests:
+  tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: etl
+          POSTGRES_PASSWORD: etl
+          POSTGRES_DB: market_data_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U etl -d market_data_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
 
     steps:
       - name: Check out repository
@@ -25,3 +39,9 @@ jobs:
 
       - name: Run unit tests
         run: PYTHONPATH=src pytest tests/unit
+
+      - name: Run PostgreSQL integration tests
+        env:
+          RUN_INTEGRATION_TESTS: "true"
+          DATABASE_URL: postgresql+psycopg2://etl:etl@localhost:${{ job.services.postgres.ports[5432] }}/market_data_test
+        run: PYTHONPATH=src pytest tests/integration

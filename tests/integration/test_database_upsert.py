@@ -6,7 +6,9 @@ import pandas as pd
 import pytest
 from sqlalchemy import text
 
-from market_etl.database import create_tables, get_engine, market_prices, upsert_market_prices
+from market_etl.database import create_tables, get_engine, market_prices, load_market_prices
+from market_etl.demo import load_demo_payload
+from market_etl.transform import transform_alpha_vantage_daily
 from market_etl.validate import validate_market_prices
 
 
@@ -18,6 +20,8 @@ def test_upsert_prevents_duplicate_ticker_trading_date_records() -> None:
         pytest.skip("Set RUN_INTEGRATION_TESTS=true and DATABASE_URL to run integration tests.")
 
     engine = get_engine(os.environ["DATABASE_URL"])
+    if engine.url.database != "market_data_test":
+        pytest.fail("Integration tests require the dedicated market_data_test database.")
     create_tables(engine)
 
     frame = pd.DataFrame(
@@ -44,11 +48,11 @@ def test_upsert_prevents_duplicate_ticker_trading_date_records() -> None:
     with engine.begin() as connection:
         connection.execute(market_prices.delete().where(market_prices.c.ticker == "AAPL"))
 
-    upsert_market_prices(engine, validated)
+    load_market_prices(engine, validated)
     updated = validated.copy()
     updated.loc[0, "close"] = 186.0
     updated.loc[0, "adjusted_close"] = 186.0
-    upsert_market_prices(engine, updated)
+    load_market_prices(engine, updated)
 
     with engine.begin() as connection:
         count = connection.execute(
@@ -60,3 +64,38 @@ def test_upsert_prevents_duplicate_ticker_trading_date_records() -> None:
 
     assert count == 1
     assert float(close) == 186.0
+
+
+def test_overlapping_batch_preserves_metrics_and_propagates_correction() -> None:
+    if os.getenv("RUN_INTEGRATION_TESTS", "false").lower() != "true":
+        pytest.skip("Set RUN_INTEGRATION_TESTS=true and DATABASE_URL to run integration tests.")
+    engine = get_engine(os.environ["DATABASE_URL"])
+    if engine.url.database != "market_data_test":
+        pytest.fail("Integration tests require the dedicated market_data_test database.")
+    create_tables(engine)
+    ticker = "HISTTEST"
+    batch = validate_market_prices(transform_alpha_vantage_daily(ticker, load_demo_payload()))
+
+    def snapshot():
+        with engine.connect() as connection:
+            return connection.execute(text("""
+                SELECT trading_date, close, daily_return, moving_average_7d, moving_average_30d
+                FROM market_prices WHERE ticker = :ticker ORDER BY trading_date
+            """), {"ticker": ticker}).all()
+
+    with engine.begin() as connection:
+        connection.execute(market_prices.delete().where(market_prices.c.ticker == ticker))
+    load_market_prices(engine, batch)
+    original = snapshot()
+    assert len(original) == 5
+    load_market_prices(engine, batch.iloc[[2]])
+    assert snapshot() == original
+
+    corrected = batch.iloc[[2]].copy()
+    corrected.loc[:, ["close", "adjusted_close"]] = corrected["close"].iloc[0] - 0.01
+    load_market_prices(engine, corrected)
+    result = snapshot()
+    assert len(result) == len(original)
+    assert result[2].close < original[2].close
+    assert result[3].daily_return != original[3].daily_return
+    assert result[4].moving_average_30d < original[4].moving_average_30d

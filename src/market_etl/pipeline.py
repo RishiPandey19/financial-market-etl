@@ -4,9 +4,10 @@ import argparse
 from typing import Sequence
 
 from market_etl.config import load_settings
-from market_etl.database import create_tables, get_engine, insert_raw_response, upsert_market_prices
+from market_etl.database import create_tables, get_engine, insert_raw_response, load_market_prices
 from market_etl.extract import fetch_daily_prices
 from market_etl.logging_config import configure_logging
+from market_etl.sessions import is_trading_session, market_date, require_fresh_prices
 from market_etl.transform import transform_alpha_vantage_daily
 from market_etl.validate import validate_market_prices
 
@@ -14,6 +15,11 @@ from market_etl.validate import validate_market_prices
 def run_pipeline(tickers: Sequence[str] | None = None, output_size: str | None = None) -> dict[str, int]:
     settings = load_settings(require_api_key=True)
     logger = configure_logging(settings.log_dir)
+    expected = market_date()
+    if not is_trading_session(expected):
+        logger.info("Skipping market ETL: %s is not an XNYS session", expected)
+        return {}
+
     engine = get_engine(settings.database_url)
     create_tables(engine)
 
@@ -48,7 +54,8 @@ def run_pipeline(tickers: Sequence[str] | None = None, output_size: str | None =
             )
             transformed = transform_alpha_vantage_daily(extracted.ticker, extracted.payload, extracted.raw_file_path)
             validated = validate_market_prices(transformed)
-            affected_rows = upsert_market_prices(engine, validated)
+            require_fresh_prices(validated, extracted.ticker, expected)
+            affected_rows = load_market_prices(engine, validated)
             loaded_by_ticker[extracted.ticker] = affected_rows
             logger.info("Loaded %s rows for %s", affected_rows, extracted.ticker)
         except Exception as exc:  # noqa: BLE001 - log every ticker and fail after all attempts.

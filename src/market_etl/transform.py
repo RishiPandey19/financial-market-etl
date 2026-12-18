@@ -48,6 +48,10 @@ def transform_alpha_vantage_daily(
     if frame.empty:
         return frame
 
+    return add_price_metrics(frame)
+
+
+def add_price_metrics(frame: pd.DataFrame) -> pd.DataFrame:
     frame = frame.sort_values(["ticker", "trading_date"]).reset_index(drop=True)
     frame["daily_return"] = frame.groupby("ticker")["adjusted_close"].pct_change()
     frame["moving_average_7d"] = (
