@@ -259,11 +259,12 @@ Replay reads an archived Alpha Vantage JSON file inside the project. It requires
 
 1. Check the failed Airflow task or `logs/market_etl.log` for the ticker, expected session, and failure. If the provider has only published stale data, wait for a fresh response and retry the live run while that session is still the current New York date.
 2. For an older session or a transform fix, find the relevant file under `data/raw/<TICKER>/`. Check its symbol and newest trading date. Use a known-good archive containing the data you want to restore. Archived values take precedence over stored values on overlapping dates.
-3. Start PostgreSQL and replay the archive. This example uses the committed fixture, so run it against a scratch database when practicing.
+3. Start PostgreSQL and replay the archive. This practice command uses the committed fixture and the scratch database. For actual recovery, use your normal PostgreSQL service and target database.
 
    ```bash
-   docker compose up -d --wait postgres
-   PYTHONPATH=src .venv/bin/python -m market_etl.replay \
+   docker compose up -d --wait postgres-test
+   DATABASE_URL=postgresql+psycopg2://etl:etl@localhost:5434/market_data_test \
+     PYTHONPATH=src .venv/bin/python -m market_etl.replay \
      tests/fixtures/alpha_vantage_daily_aapl.json \
      --ticker AAPL --expected-session 2024-01-08
    ```
