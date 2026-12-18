@@ -353,6 +353,15 @@ Earlier numbered references describe the original line layout. Use these functio
 
 [Exchange calendar session API](https://github.com/gerrymanoim/exchange_calendars#working-with-sessions) · [GitHub PostgreSQL service setup](https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers)
 
+## Historical replay walkthrough
+
+1. `replay.py` parses a project-local archive, a ticker, and an explicit expected session. The date is historical, so the command can recover a past session without changing the scheduled path's current-date rule.
+2. `replay_archive()` resolves the path, verifies the XNYS session, and checks the archived metadata symbol. It transforms and validates the payload, then compares its latest observation with the requested session. These checks happen before any database connection.
+3. The command opens PostgreSQL and reuses `load_market_prices()`. The ticker/date upsert preserves logical row counts, and overlapping values take precedence, including corrections that change later windows. Existing archive paths remain available as lineage.
+4. The unit tests cover a misplaced ticker, a stale archive, and a closed session. The PostgreSQL test replays the five-row fixture twice and checks the final count and archive reference. The overlap correction test separately shows how a changed price affects downstream metrics.
+
+The tradeoff is explicit operator control. An archive can contain several months of prices, and replay upserts the entire archive. The operator picks a known-good version and verifies the affected dates using the README recovery runbook.
+
 ## 15. A five-minute interview walkthrough
 
 1. Start with the 30-second architecture answer.

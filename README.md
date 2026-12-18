@@ -253,6 +253,29 @@ GitHub Actions runs unit and integration tests on pushes and pull requests with 
 
 The [interview walkthrough](docs/code-walkthrough.md) explains these decisions. The [market ETL verification skill](.agents/skills/market-etl-verification/SKILL.md) records the maintenance checks for future changes.
 
+## Historical Replay and Recovery
+
+Replay reads an archived Alpha Vantage JSON file inside the project. It requires the ticker and the expected **latest session in that archive**, validates both, and reuses the live loader's history-aware upsert. It processes every observation in the archive and uses the existing file for lineage. It does not call the API or require an API key.
+
+1. Check the failed Airflow task or `logs/market_etl.log` for the ticker, expected session, and failure. If the provider has only published stale data, wait for a fresh response and retry the live run while that session is still the current New York date.
+2. For an older session or a transform fix, find the relevant file under `data/raw/<TICKER>/`. Check its symbol and newest trading date. Use a known-good archive containing the data you want to restore. Archived values take precedence over stored values on overlapping dates.
+3. Start PostgreSQL and replay the archive. This example uses the committed fixture, so run it against a scratch database when practicing.
+
+   ```bash
+   docker compose up -d --wait postgres
+   PYTHONPATH=src .venv/bin/python -m market_etl.replay \
+     tests/fixtures/alpha_vantage_daily_aapl.json \
+     --ticker AAPL --expected-session 2024-01-08
+   ```
+
+4. Confirm the replay log reports success. Query the target ticker and date and check the closing price, raw file path, and metrics. Compare the row count before and after a second identical replay. The affected-row count includes updates, so it can be positive even when the row count stays the same.
+
+   ```sql
+   SELECT trading_date, close, daily_return, moving_average_30d, raw_file_path
+   FROM market_prices
+   WHERE ticker = 'AAPL' AND trading_date = DATE '2024-01-08';
+   ```
+
 ## Configuration
 
 Environment variables are loaded from `.env`:

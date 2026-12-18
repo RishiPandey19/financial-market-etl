@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import os
+from datetime import date
 
 import pandas as pd
 import pytest
 from sqlalchemy import text
 
 from market_etl.database import create_tables, get_engine, market_prices, load_market_prices
-from market_etl.demo import load_demo_payload
+from market_etl.demo import DEFAULT_FIXTURE, load_demo_payload
+from market_etl.replay import replay_archive
 from market_etl.transform import transform_alpha_vantage_daily
 from market_etl.validate import validate_market_prices
 
@@ -99,3 +101,21 @@ def test_overlapping_batch_preserves_metrics_and_propagates_correction() -> None
     assert result[2].close < original[2].close
     assert result[3].daily_return != original[3].daily_return
     assert result[4].moving_average_30d < original[4].moving_average_30d
+
+
+def test_replay_loads_archive_twice_without_duplicate_rows() -> None:
+    if os.getenv("RUN_INTEGRATION_TESTS", "false").lower() != "true":
+        pytest.skip("Set RUN_INTEGRATION_TESTS=true and DATABASE_URL to run integration tests.")
+    engine = get_engine(os.environ["DATABASE_URL"])
+    if engine.url.database != "market_data_test":
+        pytest.fail("Integration tests require the dedicated market_data_test database.")
+    create_tables(engine)
+    with engine.begin() as connection:
+        connection.execute(market_prices.delete().where(market_prices.c.ticker == "AAPL"))
+    for _ in range(2):
+        assert replay_archive(DEFAULT_FIXTURE, "AAPL", date(2024, 1, 8)) == 5
+    with engine.connect() as connection:
+        rows = connection.execute(text(
+            "SELECT raw_file_path FROM market_prices WHERE ticker = 'AAPL'"
+        )).scalars().all()
+    assert rows == [str(DEFAULT_FIXTURE)] * 5
